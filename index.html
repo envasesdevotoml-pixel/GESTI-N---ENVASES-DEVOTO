@@ -6396,9 +6396,9 @@ const FichasEmpaque = (() => {
   const anchoFicha = 94;
   const altoFicha = 138.5;
   const formatosFicha = {
-    Normal:{orientacion:"portrait",columnas:2,capacidad:4,anchoCelda:105,altoCelda:148.5,escala:1},
-    Chica:{orientacion:"landscape",columnas:4,capacidad:8,anchoCelda:74.25,altoCelda:105,escala:Math.SQRT1_2},
-    Grande:{orientacion:"landscape",columnas:2,capacidad:2,anchoCelda:148.5,altoCelda:210,escala:Math.SQRT2}
+    Normal:{modelo:"H34104",orientacion:"portrait",columnas:2,capacidad:4,anchoEtiqueta:105,altoEtiqueta:148.5,escala:1},
+    Chica:{modelo:"H34110",orientacion:"portrait",columnas:2,capacidad:10,anchoEtiqueta:99.1,altoEtiqueta:57},
+    Grande:{modelo:"H34102",orientacion:"landscape",columnas:2,capacidad:2,anchoEtiqueta:148.5,altoEtiqueta:210,escala:Math.SQRT2}
   };
   const coloresTinta = {
     negro:"#111111", gris:"#71717A", marron:"#803A1C", cedro:"#95552D",
@@ -6535,23 +6535,44 @@ const FichasEmpaque = (() => {
     dibujarCodigo(pdf,ficha.codigo,der-mm(17.5),pieFoto+mm(34.1),escala);
   }
 
-  function dibujarGuias(pdf,x,y,ancho,alto) {
-    pdf.setDrawColor("#95a4b1");
-    pdf.setLineWidth(.14);
-    for (const dx of [-1,1]) {
-      for (const dy of [-1,1]) {
-        const bordeX = dx<0 ? x : x+ancho;
-        const bordeY = dy<0 ? y : y+alto;
-        pdf.line(bordeX+dx*.5,bordeY,bordeX+dx*2.5,bordeY);
-        pdf.line(bordeX,bordeY+dy*.5,bordeX,bordeY+dy*2.5);
-      }
+  function dibujarFichaChica(pdf,ficha,sku,foto,x,y,ancho) {
+    const ladoFoto = 40;
+    const izquierda = x+44;
+    const anchoTexto = ancho-44;
+    const centro = izquierda+anchoTexto/2;
+    if (foto) pdf.addImage(foto,"JPEG",x,y+1,ladoFoto,ladoFoto,"foto-"+sku);
+    else escribir(pdf,"Sin foto disponible",x+ladoFoto/2,y+21,7,{color:gris,align:"center"});
+
+    const titulo = textoAjustado(pdf,ficha.nombre.toUpperCase(),anchoTexto,12,7,true,1);
+    escribir(pdf,titulo.lineas[0],centro,y+4.5,titulo.tamano,{negrita:true,color:marron,align:"center"});
+    if (ficha.modelo && normalizarBusqueda(ficha.nombre)!==normalizarBusqueda(ficha.modelo)) {
+      const modelo = textoAjustado(pdf,ficha.modelo.toUpperCase(),anchoTexto,10,6,true,1);
+      escribir(pdf,modelo.lineas[0],centro,y+9,modelo.tamano,{negrita:true,color:ocre,align:"center"});
     }
+
+    const anchoColumna = (anchoTexto-2)/2;
+    datosFicha(ficha).forEach(([nombre,detalle],i) => {
+      const dx = i%2 ? centro+1 : izquierda;
+      const dy = y+13.2+Math.floor(i/2)*8;
+      escribir(pdf,nombre.toUpperCase(),dx,dy,5.7,{negrita:true,color:marron});
+      const dato = textoAjustado(pdf,detalle,anchoColumna,7,5.5,false,2);
+      dato.lineas.forEach((linea,j) => escribir(pdf,linea,dx,dy+2.5+j*2.25,dato.tamano));
+    });
+    dibujarColores(pdf,ficha.colores,izquierda,y+30,anchoTexto,.85);
+
+    pdf.addImage(logoFichas,"PNG",x+1,y+42,23,4.55,"logo-envases");
+    escribir(pdf,"Industria Argentina",x+12.5,y+48.6,5,{color:gris,align:"center"});
+    escribir(pdf,"SKU",x+33,y+44,5.5,{negrita:true,color:marron,align:"center"});
+    const codigoSku = textoAjustado(pdf,sku,13,6.5,5,true,1);
+    escribir(pdf,codigoSku.lineas[0],x+33,y+47.7,codigoSku.tamano,{negrita:true,align:"center"});
+    dibujarCodigo(pdf,ficha.codigo,centro,y+37,1);
   }
 
   function armarPdf(fichas,referencia) {
     const JsPDF=globalThis.jspdf?.jsPDF;
     if (!JsPDF) throw new Error("No se encontró el generador PDF de Gestión.");
     const grupos = Object.entries(formatosFicha).map(([tamano, formato]) => ({
+      tamano,
       formato,
       items:fichas.filter(item => item.ficha.tamano === tamano)
     })).filter(grupo => grupo.items.length);
@@ -6559,24 +6580,35 @@ const FichasEmpaque = (() => {
     pdf.setProperties({title:"Fichas de empaque · "+referencia,author:"Envases Devoto"});
     if (typeof pdf.viewerPreferences === "function") pdf.viewerPreferences({PrintScaling:"None"});
 
-    for (const [indice,{formato,items}] of grupos.entries()) {
-      const {orientacion,columnas,capacidad,anchoCelda,altoCelda,escala} = formato;
-      const ancho = anchoFicha*escala;
-      const alto = altoFicha*escala;
+    const paginasPorTamano = [];
+    for (const [indice,{tamano,formato,items}] of grupos.entries()) {
+      const {modelo,orientacion,columnas,capacidad,anchoEtiqueta,altoEtiqueta,escala} = formato;
+      const anchoHoja = orientacion === "portrait" ? 210 : 297;
+      const altoHoja = orientacion === "portrait" ? 297 : 210;
+      const margenX = (anchoHoja-columnas*anchoEtiqueta)/2;
+      const margenY = (altoHoja-(capacidad/columnas)*altoEtiqueta)/2;
+      const primera = indice ? pdf.getNumberOfPages()+1 : 1;
       let posicion=0;
       for (const {ficha,sku,cantidad,foto} of items) {
         for (let copia=0;copia<cantidad;copia++) {
           const cuadro=posicion%capacidad;
           if (!cuadro && (indice || posicion)) pdf.addPage("a4",orientacion);
-          const x = cuadro%columnas*anchoCelda+(anchoCelda-ancho)/2;
-          const y = Math.floor(cuadro/columnas)*altoCelda+(altoCelda-alto)/2;
-          dibujarGuias(pdf,x,y,ancho,alto);
-          dibujarFicha(pdf,ficha,sku,foto,x,y,escala);
+          const x = margenX+cuadro%columnas*anchoEtiqueta;
+          const y = margenY+Math.floor(cuadro/columnas)*altoEtiqueta;
+          if (tamano === "Chica") {
+            dibujarFichaChica(pdf,ficha,sku,foto,x+5,y+4,anchoEtiqueta-10);
+          } else {
+            dibujarFicha(pdf,ficha,sku,foto,x+(anchoEtiqueta-anchoFicha*escala)/2,
+              y+(altoEtiqueta-altoFicha*escala)/2,escala);
+          }
           posicion++;
         }
       }
+      const ultima = pdf.getNumberOfPages();
+      const rango = primera === ultima ? `página ${primera}` : `páginas ${primera} a ${ultima}`;
+      paginasPorTamano.push(`${tamano} (${modelo}), ${rango}`);
     }
-    return pdf.output("blob");
+    return {pdf:pdf.output("blob"),paginasPorTamano};
   }
 
   function quitarPdf() {
@@ -6709,7 +6741,7 @@ const FichasEmpaque = (() => {
         el("Estado").textContent = "Los SKU elegidos ya no figuran en Tienda Mayorista.";
         return;
       }
-      const pdf = armarPdf(listas, actual.referencia);
+      const {pdf,paginasPorTamano} = armarPdf(listas, actual.referencia);
       urlPdf = URL.createObjectURL(pdf);
       el("Abrir").href = urlPdf;
       el("Descargar").href = urlPdf;
@@ -6723,7 +6755,8 @@ const FichasEmpaque = (() => {
       if (faltantes.length) avisos.push("SKU fuera de Tienda Mayorista: " + faltantes.join(", ") + ".");
       if (sinFoto.length) avisos.push("Fotos que no se pudieron cargar: " + sinFoto.join(", ") + ".");
       if (usoK.length) avisos.push("Se usó la columna K para: " + usoK.join(", ") + ".");
-      el("Estado").textContent = ["PDF listo. Imprimí en A4 a tamaño real (100 %) y dejá que el lector de PDF elija la orientación de cada página.",...avisos].join(" ");
+      el("Estado").textContent = ["PDF listo. Imprimí en A4 a tamaño real (100 %) con orientación automática.",
+        paginasPorTamano.join(" · ")+".",...avisos].join(" ");
       el("Abrir").focus();
     } catch (error) {
       if (sesion !== actual) return;
